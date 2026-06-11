@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>《{{ d.title }}》研究报告</title>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<script>
+  mermaid.initialize({
+    startOnLoad: true, theme: 'base', securityLevel: 'loose',
+    themeVariables: { fontFamily: 'PingFang SC, Microsoft YaHei, sans-serif', fontSize: '20px', fontWeight: '600' },
+    flowchart: { htmlLabels: true, curve: 'basis', nodeSpacing: 60, rankSpacing: 80, padding: 12, useMaxWidth: true }
+  });
+</script>
+<style>
+body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;max-width:960px;margin:40px auto;padding:0 24px;line-height:1.7;color:#222}
+h1{border-bottom:3px solid #c0392b;padding-bottom:12px}
+h2{border-left:6px solid #c0392b;padding-left:12px;margin-top:36px;background:#faf5f3}
+h3{margin-top:24px;color:#34495e}
+.meta{color:#7f8c8d;font-size:14px;margin-bottom:8px}
+.callout{background:#fff8e1;border-left:4px solid #f39c12;padding:12px 16px;margin:16px 0;font-size:14px}
+.quote{background:#f4f6f8;border-left:3px solid #95a5a6;padding:10px 16px;margin:12px 0;font-style:italic;color:#555}
+.source{color:#7f8c8d;font-size:13px;margin-top:32px;border-top:1px dashed #ccc;padding-top:12px}
+.mermaid-wrap{background:#fafbfc;border:1px solid #e1e4e8;border-radius:8px;padding:20px 24px;margin:20px -10px;overflow-x:auto}
+.mermaid{background:transparent!important;font-size:18px}
+.mermaid-wrap svg{font-size:18px!important}
+.mermaid .nodeLabel,.mermaid .edgeLabel{font-size:16px!important;font-weight:600}
+table{border-collapse:collapse;width:100%;margin:12px 0}
+td,th{border:1px solid #ddd;padding:8px 12px;text-align:left;vertical-align:top}
+th{background:#f4f6f8}
+</style>
+</head>
+<body>
+
+<h1>《{{ d.title }}》研究报告</h1>
+<div class="meta">生成时间：{{ today }} | 工具：allen-agent | 数据源：百度百科 / 维基百科 / 知乎（web 抓取）</div>
+
+<div class="callout">
+<b>一句话总结：</b>{{ d.summary }}
+</div>
+
+<h2>1. 核心内容</h2>
+<p>{{ d.baidu_body or d.wiki_body or '未抓到足够信息，请补全。' }}</p>
+
+<h2>2. 主要信息（来自百科 infobox）</h2>
+{% if d.info_box %}
+<table>
+<tr><th>字段</th><th>值</th></tr>
+{% for k, v in d.info_box.items() %}
+<tr><td>{{ k }}</td><td>{{ v }}</td></tr>
+{% endfor %}
+</table>
+{% else %}
+<p class="meta">未抓到 infobox。</p>
+{% endif %}
+
+<h2>3. 人物关系图（待 LLM 从源数据抽取后填入）</h2>
+<div class="mermaid-wrap">
+<pre class="mermaid">
+flowchart TB
+  A["{{ d.title }} 主要人物"]
+  B["（待抽取）"]
+  A --- B
+</pre>
+</div>
+<p class="meta">说明：完整人物关系图需 LLM 从源数据中抽取。当前版本先保留占位框架，结构化抽取由 render.py 的 LLM 调用层负责（v1 仅做骨架）。</p>
+
+<h2>4. 获奖情况 & 获奖理由</h2>
+<p>（从源数据中抽取，v1 暂留空）</p>
+
+<h2>5. 作者</h2>
+<p>{% if d.author %}<b>作者：</b>{{ d.author }}{% else %}未提供作者，web 源中可能含此信息。{% endif %}</p>
+
+<h2>6. 读者评价（来自知乎片段）</h2>
+{% if d.zhihu_snippets %}
+<ul>
+{% for s in d.zhihu_snippets %}
+<li>{{ s }}</li>
+{% endfor %}
+</ul>
+{% else %}
+<p class="meta">未抓到知乎片段。</p>
+{% endif %}
+
+<div class="source">
+本报告由 allen-agent 书籍研究流程自动生成。所有内容综合自公开网络资料。
+</div>
+
+</body>
+</html>
