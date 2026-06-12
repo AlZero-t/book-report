@@ -1,93 +1,324 @@
 #!/usr/bin/env bash
-# book-report 主入口
+# agent.sh — book-report skill CLI 入口
+# =========================================
 # 用法：
-#   ./agent.sh book <书名> [--author "作者"] [--lang zh|en] [--pdf <path>] [--html-only|--chat-only]
-#   ./agent.sh help
+#   ./agent.sh book <书名> [--author <作者>] [--lang zh|en] [--pdf <路径>]
+#   ./agent.sh html <书名> --data <json>
+#   ./agent.sh chat <书名> --data <json>
+#   ./agent.sh pdf  <pdf路径>
+#
+# 三层能力：
+#   L1 渲染层（lib/render.py + templates/）— ✅ 已固化
+#   L2 抓取层（lib/fetch.py）              — ⚠️ 反爬不稳
+#   L3 抽取层（lib/llm_extract.py）         — ❌ 必须主对话 LLM 现场抽
+#
+# "完整版"工作流：
+#   1. ./agent.sh fetch  → 抓数据 JSON
+#   2. （主对话 LLM 现场抽 9 字段为 extracted.json）
+#   3. ./agent.sh validate → 校验
+#   4. ./agent.sh render → 出 HTML + 弹药库
+#
+# "骨架版"（无 web 源）：直接 LLM 抽 9 字段（走训练知识）→ 走 render
+
 set -euo pipefail
 
-AGENT_DIR="$(cd "$(dirname "$0")" && pwd)"
-cd "$AGENT_DIR"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
 
-cmd="${1:-help}"
-shift || true
+# 输出目录
+REPORTS_DIR="$SCRIPT_DIR/reports"
+WORK_DIR="$SCRIPT_DIR/.work"
+mkdir -p "$REPORTS_DIR" "$WORK_DIR"
 
-case "$cmd" in
-  book|html|chat)
-    if [[ $# -lt 1 ]]; then
-      echo "用法: $0 $cmd <书名> [--author '作者'] [--lang zh|en] [--pdf <path>]" >&2
-      exit 1
-    fi
-    title="$1"
-    shift || true
+# 安全 slug（用于文件名）
+slugify() {
+  echo "$1" | tr '/\\:*?"<>|' '_' | tr -s ' '
+}
 
-    author=""
-    lang="zh"
-    pdf_path=""
-    mode="both"
-    while [[ $# -gt 0 ]]; do
-      case "$1" in
-        --author) author="${2:-}"; shift 2 ;;
-        --lang)   lang="${2:-zh}"; shift 2 ;;
-        --pdf)    pdf_path="${2:-}"; shift 2 ;;
-        --html-only) mode="html"; shift ;;
-        --chat-only) mode="chat"; shift ;;
-        *) echo "未知参数: $1" >&2; exit 1 ;;
-      esac
-    done
+# 拼 book 工作文件路径
+work_file() {
+  local title="$1"
+  local slug
+  slug=$(slugify "$title" | tr ' ' '-')
+  echo "$WORK_DIR/${slug}.json"
+}
 
-    if [[ "$cmd" == "html" ]]; then mode="html"; fi
-    if [[ "$cmd" == "chat" ]]; then mode="chat"; fi
+usage() {
+  cat <<'EOF'
+book-report CLI v1.1.0
 
-    cmd_args=("--title" "$title" "--mode" "$mode" "--lang" "$lang")
-    [[ -n "$author" ]]   && cmd_args+=("--author" "$author")
-    [[ -n "$pdf_path" ]] && cmd_args+=("--pdf" "$pdf_path")
+子命令:
+  book <书名> [--author 作者] [--lang zh|en] [--pdf 路径]
+     一站式：抓数据 → 提示用户 LLM 抽 9 字段 → 渲染。
+     主对话里跑会走"完整版"，CLI 单跑只走"骨架版"（无 LLM 抽取）。
 
-    exec python3 lib/render.py "${cmd_args[@]}"
-    ;;
+  fetch <书名> [--author 作者] [--lang zh|en]
+     只抓数据 → 写到 work/<slug>.json
 
-  pdf)
-    # 单独测 PDF 抽取能力（不渲染）
-    if [[ $# -lt 1 ]]; then
-      echo "用法: $0 pdf <pdf_path>" >&2
-      exit 1
-    fi
-    exec python3 lib/pdf_extract.py "$1"
-    ;;
+  validate <书名>
+     校验 9 字段 JSON 是否符合 schema
 
-  help|--help|-h|"")
-    cat <<EOF
-book-report — 书籍研究工具
+  render <书名> [--html 路径] [--chat 路径]
+     渲染 HTML + 弹药库（默认写到 reports/）
 
-用法:
-  $0 book <书名> [--author '作者'] [--lang zh|en] [--pdf <path>] [--html-only|--chat-only]
-  $0 html <书名> [选项]                     只生成 HTML 报告
-  $0 chat <书名> [选项]                     只生成弹药库
-  $0 pdf <pdf_path>                         单独测 PDF 抽取
-  $0 help                                   显示本帮助
+  pdf <pdf路径> [--out 路径]
+     抽 PDF 4 字段
 
-选项:
-  --author '作者'         书的作者（可选）
-  --lang zh|en            语言（默认 zh=中文经典, en=英文经典）
-  --pdf <path>            提供 PDF 文件，4 字段从 PDF 抽，其余 5 字段从 web 抓
-  --html-only             只出 HTML 报告
-  --chat-only             只出弹药库
+  from-clipboard <书名> [--lang zh|en]
+     从 macOS 剪贴板读取 9 字段 JSON（主对话 LLM 抽完直接 Cmd+C）
+     自动落盘到 work/<slug>_extracted.json → 自动跑 validate + render。
+     解决"主对话抽完 → 要手动保存文件"的痛点。
 
-示例:
-  $0 book 平凡的世界
-  $0 book 活着 --author 余华
-  $0 book 红楼梦 --author 曹雪芹 --html-only
-  $0 book "The Old Man and the Sea" --author "Hemingway" --lang en
-  $0 book 三体 --pdf /path/to/三体.pdf
+  from-stdin <书名> [--lang zh|en]
+     从 stdin 读 9 字段 JSON（适合 pipe 场景，例如
+     `echo '{...}' | ./agent.sh from-stdin "The Little Prince"`）。
+     同 from-clipboard，落盘 + validate + render 一步到位。
 
-输出位置:
-  reports/<书名>-<日期>.html          HTML 报告
-  reports/chat-弹药库-<书名>-v1.md    弹药库
+  示例:
+  ./agent.sh book "The Little Prince" --author "Saint-Exupéry" --lang en
+  ./agent.sh book "小王子"
+  ./agent.sh book "三体" --pdf /path/to/santi.pdf
+  ./agent.sh from-clipboard "The Little Prince" --lang en
+  cat /tmp/lp_extracted.json | ./agent.sh from-stdin "The Little Prince"
 EOF
-    ;;
+}
 
-  *)
-    echo "未知命令: $cmd" >&2
-    echo "运行 '$0 help' 查看用法" >&2
+cmd_book() {
+  local title="${1:?需要书名}"
+  shift
+  local author=""
+  local lang="zh"
+  local pdf=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --author) author="$2"; shift 2;;
+      --lang)   lang="$2"; shift 2;;
+      --pdf)    pdf="$2"; shift 2;;
+      *) echo "未知参数: $1"; exit 1;;
+    esac
+  done
+
+  local slug wfile
+  slug=$(slugify "$title" | tr ' ' '-')
+  wfile="$WORK_DIR/${slug}.json"
+
+  echo "=== book-report: $title (lang=$lang) ==="
+  echo ""
+
+  # 1) 抓数据
+  echo "[1/4] 抓数据..."
+  if [[ -n "$pdf" ]]; then
+    echo "      PDF: $pdf"
+    python3 lib/pdf_extract.py "$pdf" --out "$WORK_DIR/${slug}_pdf.json" || true
+  fi
+  python3 lib/fetch.py "$title" --author "$author" --lang "$lang" --out "$wfile"
+
+  # 2) 提示用户 LLM 抽 9 字段
+  echo ""
+  echo "[2/4] LLM 抽取 9 字段（这一步必须在主对话里完成）"
+  echo "      抓到的数据在: $wfile"
+  echo "      请主对话 LLM 读完该 JSON 后输出 9 字段 dict 到: ${wfile%.json}_extracted.json"
+  echo "      9 字段: book_title / summary / theme / characters / relationships / awards / author / other_works / quotes"
+  echo ""
+  echo "      骨架版（无 LLM 抽取）: ${wfile%.json}_extracted.json 不存在时，render 会失败并提示。"
+  echo ""
+
+  if [[ ! -f "${wfile%.json}_extracted.json" ]]; then
+    echo "⚠️  未找到 ${wfile%.json}_extracted.json"
+    echo "    请在主对话里让 LLM 抽 9 字段并写入该文件，然后重跑："
+    echo "    ./agent.sh render '$title'"
+    exit 2
+  fi
+
+  # 3) 校验
+  echo "[3/4] 校验..."
+  python3 lib/llm_extract.py "${wfile%.json}_extracted.json" --lang "$lang" \
+    --out "${wfile%.json}_normalized.json"
+
+  # 4) 渲染
+  echo "[4/4] 渲染..."
+  local html_out="$REPORTS_DIR/${slug}-$(date +%Y-%m-%d).html"
+  local chat_out="$REPORTS_DIR/chat-弹药库-${slug}-v1.md"
+  python3 lib/render.py "${wfile%.json}_normalized.json" "$html_out" "$chat_out" \
+    --sources-json "$wfile"
+
+  echo ""
+  echo "✅ 完成："
+  echo "   HTML 报告: $html_out"
+  echo "   弹药库:    $chat_out"
+}
+
+cmd_fetch() {
+  local title="${1:?需要书名}"
+  shift
+  local author=""
+  local lang="zh"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --author) author="$2"; shift 2;;
+      --lang)   lang="$2"; shift 2;;
+      *) echo "未知参数: $1"; exit 1;;
+    esac
+  done
+  local slug wfile
+  slug=$(slugify "$title" | tr ' ' '-')
+  wfile="$WORK_DIR/${slug}.json"
+  python3 lib/fetch.py "$title" --author "$author" --lang "$lang" --out "$wfile"
+}
+
+cmd_validate() {
+  local title="${1:?需要书名}"
+  shift
+  local lang="zh"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --lang) lang="$2"; shift 2;;
+      *) echo "未知参数: $1"; exit 1;;
+    esac
+  done
+  local slug wfile
+  slug=$(slugify "$title" | tr ' ' '-')
+  wfile="$WORK_DIR/${slug}_extracted.json"
+  if [[ ! -f "$wfile" ]]; then
+    echo "❌ $wfile 不存在"
     exit 1
-    ;;
+  fi
+  python3 lib/llm_extract.py "$wfile" --lang "$lang" --out "$WORK_DIR/${slug}_normalized.json"
+}
+
+cmd_render() {
+  local title="${1:?需要书名}"
+  shift
+  local html_out="" chat_out=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --html) html_out="$2"; shift 2;;
+      --chat) chat_out="$2"; shift 2;;
+      *) echo "未知参数: $1"; exit 1;;
+    esac
+  done
+  local slug
+  slug=$(slugify "$title" | tr ' ' '-')
+  [[ -z "$html_out" ]] && html_out="$REPORTS_DIR/${slug}-$(date +%Y-%m-%d).html"
+  [[ -z "$chat_out" ]] && chat_out="$REPORTS_DIR/chat-弹药库-${slug}-v1.md"
+  local wfile="$WORK_DIR/${slug}_normalized.json"
+  local sources="$WORK_DIR/${slug}.json"
+  if [[ ! -f "$wfile" ]]; then
+    echo "❌ $wfile 不存在，请先跑 validate"
+    exit 1
+  fi
+  python3 lib/render.py "$wfile" "$html_out" "$chat_out" --sources-json "$sources"
+  echo "✅ HTML 报告: $html_out"
+  echo "✅ 弹药库:    $chat_out"
+}
+
+cmd_pdf() {
+  local pdf="${1:?需要 PDF 路径}"
+  shift
+  local out=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --out) out="$2"; shift 2;;
+      *) echo "未知参数: $1"; exit 1;;
+    esac
+  done
+  [[ -z "$out" ]] && out="$WORK_DIR/$(basename "${pdf%.pdf}").pdf.json"
+  python3 lib/pdf_extract.py "$pdf" --out "$out"
+}
+
+# 共用：拿到 9 字段 JSON 文本后，落盘 + validate + render
+_apply_extracted() {
+  local title="$1"
+  local lang="$2"
+  local json_text="$3"
+  local slug
+  slug=$(slugify "$title" | tr ' ' '-')
+  local extracted="$WORK_DIR/${slug}_extracted.json"
+
+  # 基础校验：必须是合法 JSON
+  if ! echo "$json_text" | python3 -c "import json,sys; json.load(sys.stdin)" 2>/dev/null; then
+    echo "❌ 剪贴板/stdin 内容不是合法 JSON"
+    echo "   提示：主对话 LLM 输出后整段复制（包含 { ... }），不要漏首尾。"
+    return 1
+  fi
+  echo "$json_text" > "$extracted"
+  echo "✅ 已落盘 9 字段到: $extracted"
+
+  # validate
+  python3 lib/llm_extract.py "$extracted" --lang "$lang" \
+    --out "$WORK_DIR/${slug}_normalized.json"
+
+  # render（自动接 sources 数据如果有）
+  local html_out="$REPORTS_DIR/${slug}-$(date +%Y-%m-%d).html"
+  local chat_out="$REPORTS_DIR/chat-弹药库-${slug}-v1.md"
+  local sources="$WORK_DIR/${slug}.json"
+  local sources_arg=""
+  if [[ -f "$sources" ]]; then
+    sources_arg="--sources-json $sources"
+  fi
+  python3 lib/render.py "$WORK_DIR/${slug}_normalized.json" "$html_out" "$chat_out" $sources_arg
+  echo "✅ HTML 报告: $html_out"
+  echo "✅ 弹药库:    $chat_out"
+}
+
+cmd_from_clipboard() {
+  local title="${1:?需要书名}"
+  shift
+  local lang="zh"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --lang) lang="$2"; shift 2;;
+      *) echo "未知参数: $1"; exit 1;;
+    esac
+  done
+  if ! command -v pbpaste >/dev/null 2>&1; then
+    echo "❌ pbpaste 不存在（这不是 macOS？）"
+    exit 1
+  fi
+  local text
+  text=$(pbpaste)
+  if [[ -z "$text" ]]; then
+    echo "❌ 剪贴板是空的"
+    exit 1
+  fi
+  _apply_extracted "$title" "$lang" "$text"
+}
+
+cmd_from_stdin() {
+  local title="${1:?需要书名}"
+  shift
+  local lang="zh"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --lang) lang="$2"; shift 2;;
+      *) echo "未知参数: $1"; exit 1;;
+    esac
+  done
+  local text
+  text=$(cat)
+  if [[ -z "$text" ]]; then
+    echo "❌ stdin 是空的"
+    exit 1
+  fi
+  _apply_extracted "$title" "$lang" "$text"
+}
+
+# 主入口
+if [[ $# -lt 1 ]]; then
+  usage
+  exit 1
+fi
+
+subcmd="$1"
+shift
+case "$subcmd" in
+  book)             cmd_book "$@";;
+  fetch)            cmd_fetch "$@";;
+  validate)         cmd_validate "$@";;
+  render)           cmd_render "$@";;
+  pdf)              cmd_pdf "$@";;
+  from-clipboard)   cmd_from_clipboard "$@";;
+  from-stdin)       cmd_from_stdin "$@";;
+  -h|--help|help) usage;;
+  *) echo "未知子命令: $subcmd"; usage; exit 1;;
 esac

@@ -2,88 +2,218 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<title>《{{ d.title }}》研究报告</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{ data.book_title }} — 读书报告 — {{ today }}</title>
 <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
-<script>
-  mermaid.initialize({
-    startOnLoad: true, theme: 'base', securityLevel: 'loose',
-    themeVariables: { fontFamily: 'PingFang SC, Microsoft YaHei, sans-serif', fontSize: '20px', fontWeight: '600' },
-    flowchart: { htmlLabels: true, curve: 'basis', nodeSpacing: 60, rankSpacing: 80, padding: 12, useMaxWidth: true }
-  });
-</script>
 <style>
-body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;max-width:960px;margin:40px auto;padding:0 24px;line-height:1.7;color:#222}
-h1{border-bottom:3px solid #c0392b;padding-bottom:12px}
-h2{border-left:6px solid #c0392b;padding-left:12px;margin-top:36px;background:#faf5f3}
-h3{margin-top:24px;color:#34495e}
-.meta{color:#7f8c8d;font-size:14px;margin-bottom:8px}
-.callout{background:#fff8e1;border-left:4px solid #f39c12;padding:12px 16px;margin:16px 0;font-size:14px}
-.quote{background:#f4f6f8;border-left:3px solid #95a5a6;padding:10px 16px;margin:12px 0;font-style:italic;color:#555}
-.source{color:#7f8c8d;font-size:13px;margin-top:32px;border-top:1px dashed #ccc;padding-top:12px}
-.mermaid-wrap{background:#fafbfc;border:1px solid #e1e4e8;border-radius:8px;padding:20px 24px;margin:20px -10px;overflow-x:auto}
-.mermaid{background:transparent!important;font-size:18px}
-.mermaid-wrap svg{font-size:18px!important}
-.mermaid .nodeLabel,.mermaid .edgeLabel{font-size:16px!important;font-weight:600}
-table{border-collapse:collapse;width:100%;margin:12px 0}
-td,th{border:1px solid #ddd;padding:8px 12px;text-align:left;vertical-align:top}
-th{background:#f4f6f8}
+  :root {
+    --bg: #fafaf7;
+    --fg: #2c2c2c;
+    --muted: #6b6b6b;
+    --accent: #c0392b;
+    --soft: #fef9e7;
+    --line: #e6e2d8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    line-height: 1.8;
+    color: var(--fg);
+    background: var(--bg);
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 40px 24px 80px;
+  }
+  h1 { font-size: 2.2em; border-bottom: 3px solid var(--accent); padding-bottom: 12px; margin-bottom: 8px; }
+  h2 { font-size: 1.6em; color: var(--accent); margin-top: 48px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 1.2em; margin-top: 28px; color: #444; }
+  .meta { color: var(--muted); font-size: 0.92em; margin-bottom: 24px; }
+  .source-banner {
+    background: #fff3cd; border-left: 4px solid #f0ad4e; padding: 12px 16px;
+    border-radius: 4px; margin: 20px 0; font-size: 0.95em;
+  }
+  .source-banner strong { color: #8a6d3b; }
+  blockquote {
+    background: var(--soft); border-left: 4px solid #f39c12;
+    padding: 12px 18px; margin: 16px 0; font-style: italic; color: #555;
+  }
+  blockquote .cite { display: block; margin-top: 6px; font-style: normal; font-size: 0.85em; color: var(--muted); }
+  .quote-warn { font-size: 0.78em; color: #c0392b; margin-left: 6px; }
+  ul, ol { padding-left: 24px; }
+  li { margin: 6px 0; }
+  table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 0.95em; }
+  th, td { padding: 8px 12px; border-bottom: 1px solid var(--line); text-align: left; }
+  th { background: #f0eee8; font-weight: 600; }
+  .mermaid-wrap { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 24px; margin: 24px 0; overflow-x: auto; }
+  .mermaid { font-size: 18px; }
+  .mermaid .nodeLabel, .mermaid .edgeLabel { font-size: 16px !important; font-weight: 600; }
+  .mermaid svg { max-width: 100% !important; height: auto !important; }
+  .field-card {
+    background: #fff; border: 1px solid var(--line); border-radius: 6px;
+    padding: 16px 20px; margin: 12px 0;
+  }
+  .field-card .label { font-size: 0.78em; text-transform: uppercase; color: var(--muted); letter-spacing: 0.05em; margin-bottom: 4px; }
+  .field-card .value { font-size: 1.05em; }
+  .toc { background: #f6f4ee; border: 1px solid var(--line); border-radius: 6px; padding: 16px 24px; margin: 20px 0; }
+  .toc ol { margin: 8px 0; }
+  code { background: #f0eee8; padding: 2px 6px; border-radius: 3px; font-size: 0.9em; }
+  .source-status { font-size: 0.85em; color: var(--muted); margin: 4px 0 0 0; padding-left: 16px; }
+  .source-status li.fail { color: #c0392b; }
+  footer { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.85em; }
 </style>
 </head>
 <body>
 
-<h1>《{{ d.title }}》研究报告</h1>
-<div class="meta">生成时间：{{ today }} | 工具：allen-agent | 数据源：百度百科 / 维基百科 / 知乎（web 抓取）</div>
-
-<div class="callout">
-<b>一句话总结：</b>{{ d.summary }}
+<h1>{{ data.book_title }} — 读书报告</h1>
+<div class="meta">
+  作者：{{ data.author.get('name', '?') if data.author else '?' }} ·
+  生成日期：{{ today }} ·
+  工具：book-report skill v1.1.0
 </div>
 
-<h2>1. 核心内容</h2>
-<p>{{ d.baidu_body or d.wiki_body or '未抓到足够信息，请补全。' }}</p>
-
-<h2>2. 主要信息（来自百科 infobox）</h2>
-{% if d.info_box %}
-<table>
-<tr><th>字段</th><th>值</th></tr>
-{% for k, v in d.info_box.items() %}
-<tr><td>{{ k }}</td><td>{{ v }}</td></tr>
-{% endfor %}
-</table>
-{% else %}
-<p class="meta">未抓到 infobox。</p>
+{% if data._meta and data._meta.warns %}
+<div class="source-banner">
+  <strong>⚠️ 数据源声明 / 自检告警</strong>
+  <ul style="margin: 6px 0 0 0; padding-left: 20px;">
+    {% for w in data._meta.warns %}
+    <li>{{ w }}</li>
+    {% endfor %}
+  </ul>
+</div>
 {% endif %}
 
-<h2>3. 人物关系图（待 LLM 从源数据抽取后填入）</h2>
-<div class="mermaid-wrap">
-<pre class="mermaid">
-flowchart TB
-  A["{{ d.title }} 主要人物"]
-  B["（待抽取）"]
-  A --- B
-</pre>
+{% if sources_status %}
+<div class="source-banner">
+  <strong>📡 数据源状态</strong>
+  <ul class="source-status">
+    {% for src, status in sources_status.items() %}
+    <li class="{{ 'fail' if 'FAIL' in status else '' }}">{{ src }}: {{ status }}</li>
+    {% endfor %}
+  </ul>
 </div>
-<p class="meta">说明：完整人物关系图需 LLM 从源数据中抽取。当前版本先保留占位框架，结构化抽取由 render.py 的 LLM 调用层负责（v1 仅做骨架）。</p>
+{% endif %}
 
-<h2>4. 获奖情况 & 获奖理由</h2>
-<p>（从源数据中抽取，v1 暂留空）</p>
+<div class="toc">
+  <strong>目录</strong>
+  <ol>
+    <li><a href="#f1">书名与基本信息</a></li>
+    <li><a href="#f2">故事概要</a></li>
+    <li><a href="#f3">核心主题</a></li>
+    <li><a href="#f4">主要人物</a></li>
+    <li><a href="#f5">关系图（Mermaid）</a></li>
+    <li><a href="#f6">获奖与影响</a></li>
+    <li><a href="#f7">作者介绍</a></li>
+    <li><a href="#f8">作者其他作品</a></li>
+    <li><a href="#f9">金句</a></li>
+  </ol>
+</div>
 
-<h2>5. 作者</h2>
-<p>{% if d.author %}<b>作者：</b>{{ d.author }}{% else %}未提供作者，web 源中可能含此信息。{% endif %}</p>
+<h2 id="f1">1. 书名与基本信息</h2>
+<div class="field-card">
+  <div class="label">书名</div>
+  <div class="value">{{ data.book_title }}</div>
+</div>
+{% if data.author %}
+<div class="field-card">
+  <div class="label">作者</div>
+  <div class="value">{{ data.author.get('name', '?') }}</div>
+</div>
+{% endif %}
 
-<h2>6. 读者评价（来自知乎片段）</h2>
-{% if d.zhihu_snippets %}
+<h2 id="f2">2. 故事概要</h2>
+<p>{{ data.summary }}</p>
+
+<h2 id="f3">3. 核心主题</h2>
 <ul>
-{% for s in d.zhihu_snippets %}
-<li>{{ s }}</li>
-{% endfor %}
+  {% for t in data.theme %}
+  <li>{{ t }}</li>
+  {% endfor %}
+</ul>
+
+<h2 id="f4">4. 主要人物</h2>
+<table>
+  <thead><tr><th>人物</th><th>关键特征</th></tr></thead>
+  <tbody>
+    {% for c in data.characters %}
+    <tr><td>{{ c }}</td><td>（来自抽取源）</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<h2 id="f5">5. 关系图（Mermaid）</h2>
+<p>节点数：{{ data.relationships|length }} 条关系线（实际渲染取决于 Mermaid 自动布局）。</p>
+<div class="mermaid-wrap">
+<div class="mermaid">
+{{ mermaid }}
+</div>
+</div>
+<script>
+  mermaid.initialize({
+    startOnLoad: true,
+    theme: 'base',
+    securityLevel: 'loose',
+    themeVariables: {
+      fontFamily: 'PingFang SC, Microsoft YaHei, sans-serif',
+      fontSize: '20px',
+      fontWeight: '600'
+    },
+    flowchart: {
+      htmlLabels: true,
+      curve: 'basis',
+      nodeSpacing: 60,
+      rankSpacing: 80,
+      padding: 12,
+      useMaxWidth: true
+    }
+  });
+</script>
+
+<h2 id="f6">6. 获奖与影响</h2>
+{% if data.awards %}
+<ul>
+  {% for a in data.awards %}
+  <li>{{ a }}</li>
+  {% endfor %}
 </ul>
 {% else %}
-<p class="meta">未抓到知乎片段。</p>
+<p><em>未抽取到奖项信息。</em></p>
 {% endif %}
 
-<div class="source">
-本报告由 allen-agent 书籍研究流程自动生成。所有内容综合自公开网络资料。
+<h2 id="f7">7. 作者介绍</h2>
+{% if data.author %}
+<div class="field-card">
+  <div class="label">{{ data.author.get('name', '?') }}</div>
+  <div class="value">{{ data.author.get('bio', '') }}</div>
 </div>
+{% endif %}
+
+<h2 id="f8">8. 作者其他作品</h2>
+{% if data.other_works %}
+<ul>
+  {% for w in data.other_works %}
+  <li>{{ w }}</li>
+  {% endfor %}
+</ul>
+{% else %}
+<p><em>未抽取到其他作品信息。</em></p>
+{% endif %}
+
+<h2 id="f9">9. 金句</h2>
+{% if data.quotes %}
+{% for q in data.quotes %}
+<blockquote>
+  "{{ q }}"
+  <span class="cite">— {{ data.book_title }} <span class="quote-warn">⚠️ 未原文核对</span></span>
+</blockquote>
+{% endfor %}
+{% else %}
+<p><em>未抽取到金句。</em></p>
+{% endif %}
+
+<footer>
+  本报告由 book-report skill v1.1.0 生成。
+  数据源：{{ data._meta.get('data_source', '?') if data._meta else '?' }}。
+</footer>
 
 </body>
 </html>

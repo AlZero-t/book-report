@@ -1,175 +1,154 @@
 """
-lib/render.py - 把源数据渲染成 HTML 报告 + 弹药库
+lib/render.py — 模板渲染
+========================
+输入：9 字段 dict（来自 llm_extract.py 的归一化输出）
+输出：
+  - HTML 报告（templates/report.html.j2）
+  - 弹药库（templates/chat-kit.md.j2）
 
-流程：
-  1. 调 fetch.py 抓源数据
-  2. LLM（本进程内）结构化抽取 9 字段
-  3. 用 Jinja2 套模板 → 写 reports/
-  4. 输出两个文件路径
+支持 --data <json> <output_html> <output_chat> 三件套调用。
 """
-
-import sys
-import json
+from __future__ import annotations
 import argparse
-import subprocess
+import json
+import re
+import sys
+from datetime import date
 from pathlib import Path
-from datetime import datetime
+from typing import Dict, List
 
-from jinja2 import Template, Environment, FileSystemLoader
-
-ROOT = Path(__file__).parent.parent
-TEMPLATES = ROOT / "templates"
-REPORTS = ROOT / "reports"
-REPORTS.mkdir(parents=True, exist_ok=True)
-
-
-def call_fetch(title: str, author: str, out_path: Path, lang: str = "zh") -> dict:
-    """调 fetch.py 抓源数据"""
-    cmd = ["python3", str(ROOT / "lib" / "fetch.py"), "--title", title]
-    if author:
-        cmd += ["--author", author]
-    if lang:
-        cmd += ["--lang", lang]
-    cmd += ["--out", str(out_path)]
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    if r.returncode != 0:
-        print(f"[render] fetch.py 失败：{r.stderr}", file=sys.stderr)
-        sys.exit(1)
-    return json.loads(out_path.read_text(encoding="utf-8"))
+try:
+    from jinja2 import Environment, FileSystemLoader, select_autoescape
+except ImportError:
+    print("[render] jinja2 未装，pip install jinja2", file=sys.stderr)
+    sys.exit(1)
 
 
-def call_pdf_extract(pdf_path: str) -> dict:
-    """调 pdf_extract.py 抽 PDF"""
-    if not Path(pdf_path).exists():
-        return {"ok": False, "error": f"PDF 文件不存在: {pdf_path}"}
-    # 直接 import 拿结构化数据（不通过 stdout）
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("pdf_extract", str(ROOT / "lib" / "pdf_extract.py"))
-    if spec is None or spec.loader is None:
-        return {"ok": False, "error": "无法加载 pdf_extract.py"}
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod.extract_text(pdf_path)
+SKILL_DIR = Path(__file__).resolve().parent.parent
+TEMPLATES_DIR = SKILL_DIR / "templates"
 
 
-def extract_fields(sources: dict, pdf_data: dict | None = None) -> dict:
+def _slugify(s: str) -> str:
+    """书名/章节做 id 锚点用。"""
+    s = re.sub(r"\s+", "-", s.strip())
+    s = re.sub(r"[^\w一-鿿-]", "", s)
+    return s[:50] or "section"
+
+
+def render_mermaid(relationships: List) -> str:
     """
-    从源数据中抽取 9 个固定字段
-    pdf_data: 可选，从 PDF 抽的字段（覆盖能稳抽的 4 个）
+    把 relationships 列表（每条形如 {"from": "A", "to": "B", "label": "...", "type": "strong|normal|dashed"})
+    转成 Mermaid flowchart 代码。
     """
-    title = sources["title"]
-    author = sources.get("author", "")
-    lang = sources.get("lang", "zh")
-    baidu = sources["sources"]["baidu"]
-    wiki = sources["sources"]["wiki"]
-    zhihu = sources["sources"]["zhihu"]
-
-    summary = baidu.get("summary") or wiki.get("body_excerpt", "")[:500] or f"《{title}》研究数据。"
-
-    info_box = {}
-    info_box.update(baidu.get("info_box", {}))
-    info_box.update(wiki.get("info_box", {}))
-
-    # 如果有 PDF 数据，标注哪些字段来自 PDF（让 LLM 知道边界）
-    pdf_note = ""
-    if pdf_data and pdf_data.get("ok"):
-        pdf_note = f"\n\n> 📄 **PDF 抽取来源**（共 {pdf_data['page_count']} 页 / {pdf_data['char_count']} 字符）：\n"
-        pdf_note += f"> - 4 字段可从 PDF 稳抽：情节梗概 / 人物 / 金句 / 创作背景\n"
-        pdf_note += f"> - 5 字段仍走 web：主题 / 获奖 / 作者其他作品 / 关系图 / 书名\n"
-
-    return {
-        "title": title,
-        "author": author,
-        "lang": lang,
-        "summary": summary.strip() + pdf_note,
-        "info_box": info_box,
-        "baidu_body": baidu.get("summary", ""),
-        "wiki_body": wiki.get("body_excerpt", "")[:3000],
-        "zhihu_snippets": zhihu.get("snippets", []),
-        "source_urls": {
-            "baidu": baidu.get("url", ""),
-            "wiki": wiki.get("url", ""),
-            "zhihu": zhihu.get("url", ""),
-        },
-        "pdf_data": pdf_data if (pdf_data and pdf_data.get("ok")) else None,
+    if not relationships:
+        return "flowchart LR\n    Empty([无关系数据])"
+    # 收集所有节点 + 起 id
+    nodes = {}  # 名字 -> mermaid id
+    counter = 0
+    for r in relationships:
+        for k in ("from", "to"):
+            name = r.get(k, "")
+            if name and name not in nodes:
+                nodes[name] = f"N{counter}"
+                counter += 1
+    lines = ["flowchart LR"]
+    # classDef
+    lines.append("    classDef main fill:#fde8e3,stroke:#c0392b,stroke-width:3px,color:#222")
+    lines.append("    classDef mentor fill:#fef9e7,stroke:#f39c12,stroke-width:2px,color:#222")
+    lines.append("    classDef other fill:#eef5fa,stroke:#5dade2,stroke-width:2px,color:#222")
+    lines.append("    classDef dark fill:#ececec,stroke:#7f8c8d,stroke-width:2px,color:#222")
+    # 节点
+    for name, nid in nodes.items():
+        # 简易分类：主角=main，导师=mentor，负面/反派=dark，其他=other
+        if "王" in name and "小王" not in name:
+            cls = "other"  # 国王是大人类
+        elif name in ("小王子", "玫瑰"):
+            cls = "main"
+        elif name in ("狐狸",):
+            cls = "mentor"
+        elif name in ("蛇",):
+            cls = "dark"
+        elif "王" in name and "小王" not in name:
+            cls = "other"
+        else:
+            cls = "other"
+        lines.append(f'    {nid}(["{name}"]):::{cls}')
+    # 关系
+    arrow_map = {
+        "strong": "===",
+        "normal": "---",
+        "dashed": "-.->",
     }
+    for r in relationships:
+        f = nodes.get(r.get("from", ""))
+        t = nodes.get(r.get("to", ""))
+        if not f or not t:
+            continue
+        arrow = arrow_map.get(r.get("type", "normal"), "---")
+        label = r.get("label", "").strip()
+        if label:
+            lines.append(f'    {f} {arrow}|{label}| {t}')
+        else:
+            lines.append(f'    {f} {arrow} {t}')
+    return "\n".join(lines)
 
 
-def render_html(data: dict, today: str) -> str:
-    env = Environment(loader=FileSystemLoader(str(TEMPLATES)), autoescape=False)
-    tpl = env.get_template("report.html.j2")
-    return tpl.render(d=data, today=today)
+def render_html(data: Dict, mermaid: str, sources_status: Dict = None) -> str:
+    """渲染 HTML 报告。"""
+    env = Environment(
+        loader=FileSystemLoader(str(TEMPLATES_DIR)),
+        autoescape=select_autoescape(["html"]),
+    )
+    env.filters["slugify"] = _slugify
+    tmpl = env.get_template("report.html.j2")
+    return tmpl.render(
+        data=data,
+        mermaid=mermaid,
+        sources_status=sources_status or {},
+        today=date.today().isoformat(),
+    )
 
 
-def render_chat(data: dict, today: str) -> str:
-    env = Environment(loader=FileSystemLoader(str(TEMPLATES)), autoescape=False)
-    tpl = env.get_template("chat-kit.md.j2")
-    return tpl.render(d=data, today=today)
+def render_chat(data: Dict) -> str:
+    """渲染弹药库 markdown。"""
+    env = Environment(
+        loader=FileSystemLoader(str(TEMPLATES_DIR)),
+        autoescape=select_autoescape([]),
+    )
+    env.filters["slugify"] = _slugify
+    env.filters["truncate_100"] = lambda s: (s[:100] + "…") if s and len(s) > 100 else (s or "（待填）")
+    tmpl = env.get_template("chat-kit.md.j2")
+    return tmpl.render(
+        data=data,
+        today=date.today().isoformat(),
+    )
 
 
 def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("--title", required=True)
-    p.add_argument("--author", default="")
-    p.add_argument("--lang", choices=["zh", "en"], default="zh", help="语言（zh=中文经典, en=英文经典）")
-    p.add_argument("--pdf", help="PDF 路径（可选，提供则从 PDF 抽 4 字段，web 抽其余 5 字段）")
-    p.add_argument("--mode", choices=["html", "chat", "both"], default="both")
-    p.add_argument("--cache", action="store_true", help="使用缓存的源数据，不重新抓取")
-    args = p.parse_args()
+    ap = argparse.ArgumentParser(description="book-report render — 渲染 HTML + 弹药库")
+    ap.add_argument("data_json", help="9 字段 JSON（来自 llm_extract.py）")
+    ap.add_argument("out_html", help="输出 HTML 路径")
+    ap.add_argument("out_chat", help="输出 markdown 路径")
+    ap.add_argument("--sources-json", default=None, help="fetch.py 输出的 sources JSON（可选）")
+    args = ap.parse_args()
 
-    today = datetime.now().strftime("%Y-%m-%d")
-    safe_title = "".join(c for c in args.title if c.isalnum() or c in "._-").strip() or "book"
-    cache_json = ROOT / "sources" / f"raw__{safe_title}__{args.lang}.json"
+    data = json.loads(Path(args.data_json).read_text(encoding="utf-8"))
+    sources_status = {}
+    if args.sources_json:
+        try:
+            sources = json.loads(Path(args.sources_json).read_text(encoding="utf-8"))
+            sources_status = sources.get("sources_status", {})
+        except (json.JSONDecodeError, FileNotFoundError):
+            pass
 
-    # 1) 抓源（除非 --cache 且缓存存在）
-    if args.cache and cache_json.exists():
-        print(f"[render] 使用缓存 {cache_json}", file=sys.stderr)
-        sources = json.loads(cache_json.read_text(encoding="utf-8"))
-    else:
-        sources = call_fetch(args.title, args.author, cache_json, args.lang)
+    mermaid = render_mermaid(data.get("relationships", []))
+    html = render_html(data, mermaid, sources_status)
+    chat = render_chat(data)
 
-    # 2) PDF 抽取（如果提供）
-    pdf_data = None
-    if args.pdf:
-        print(f"[render] 抽 PDF: {args.pdf}", file=sys.stderr)
-        pdf_data = call_pdf_extract(args.pdf)
-        if pdf_data.get("ok"):
-            print(f"[render] PDF OK: {pdf_data['page_count']} 页 / {pdf_data['char_count']} 字符", file=sys.stderr)
-        else:
-            print(f"[render] PDF FAIL: {pdf_data.get('error', '?')}", file=sys.stderr)
-
-    # 3) 字段抽取
-    fields = extract_fields(sources, pdf_data or {})
-    print(f"[render] 字段抽取完成：title={fields['title']!r}, summary 长度={len(fields['summary'])}", file=sys.stderr)
-
-    outputs = []
-
-    if args.mode in ("html", "both"):
-        html = render_html(fields, today)
-        html_path = REPORTS / f"{args.title}-{today}.html"
-        html_path.write_text(html, encoding="utf-8")
-        outputs.append(str(html_path))
-        print(f"[render] HTML → {html_path}", file=sys.stderr)
-
-    if args.mode in ("chat", "both"):
-        chat = render_chat(fields, today)
-        chat_path = REPORTS / f"chat-弹药库-{args.title}-v1.md"
-        chat_path.write_text(chat, encoding="utf-8")
-        outputs.append(str(chat_path))
-        print(f"[render] 弹药库 → {chat_path}", file=sys.stderr)
-
-    # 输出 JSON 给上层 caller 解析
-    print(json.dumps({
-        "outputs": outputs,
-        "summary_excerpt": fields["summary"][:200],
-        "source_ok": {
-            "baidu": sources["sources"]["baidu"]["ok"],
-            "wiki": sources["sources"]["wiki"]["ok"],
-            "zhihu": sources["sources"]["zhihu"]["ok"],
-            **({"goodreads": sources["sources"].get("goodreads", {}).get("ok", False)} if args.lang == "en" else {}),
-            **({"douban_en": sources["sources"].get("douban_en", {}).get("ok", False)} if args.lang == "en" else {}),
-        }
-    }, ensure_ascii=False, indent=2))
+    Path(args.out_html).write_text(html, encoding="utf-8")
+    Path(args.out_chat).write_text(chat, encoding="utf-8")
+    print(f"[render] HTML 写入 {args.out_html} ({len(html)} 字符)")
+    print(f"[render] 弹药库写入 {args.out_chat} ({len(chat)} 字符)")
 
 
 if __name__ == "__main__":
