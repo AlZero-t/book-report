@@ -1,6 +1,17 @@
 ---
 name: book-report
+version: 1.0.0
+author: AlZero-t
+license: MIT
 description: Use when the user wants to "了解一本书" or "出一份书的研究报告" or "做读书弹药库" or "用 book-report skill 研究 XXX". Produces two artifacts per book -- HTML 报告 for self-study, 弹药库 for casual conversation. Supports Chinese classics (default), English classics (--lang en), and PDF text extraction (--pdf). Workflow -- 维基百科+百度百科+知乎 抓取 + LLM 抽取 + 模板渲染 输出两件套。
+keywords: [books, research, chinese, english, pdf, mermaid, knowledge-report, reading]
+metadata:
+  hermes:
+    tags: [books, research, content, knowledge, pdf, mermaid, chinese, english]
+    homepage: https://github.com/AlZero-t/book-report
+    related_skills: [deep-research, blogwatcher, last30days]
+    category: research
+    trust: community
 ---
 
 # book-report skill
