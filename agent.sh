@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# allen-agent 主入口
-# 用法：./agent.sh book <书名> [--author "作者名"]
-#       ./agent.sh help
+# book-report 主入口
+# 用法：
+#   ./agent.sh book <书名> [--author "作者"] [--lang zh|en] [--pdf <path>] [--html-only|--chat-only]
+#   ./agent.sh help
 set -euo pipefail
 
 AGENT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -11,74 +12,72 @@ cmd="${1:-help}"
 shift || true
 
 case "$cmd" in
-  book)
+  book|html|chat)
     if [[ $# -lt 1 ]]; then
-      echo "用法: $0 book <书名> [--author '作者名']" >&2
+      echo "用法: $0 $cmd <书名> [--author '作者'] [--lang zh|en] [--pdf <path>]" >&2
       exit 1
     fi
     title="$1"
     shift || true
+
     author=""
-    if [[ "${1:-}" == "--author" ]]; then
-      author="${2:-}"
-      shift 2 || true
-    fi
-    exec python3 lib/render.py \
-      --title "$title" \
-      ${author:+--author "$author"} \
-      --mode both
+    lang="zh"
+    pdf_path=""
+    mode="both"
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --author) author="${2:-}"; shift 2 ;;
+        --lang)   lang="${2:-zh}"; shift 2 ;;
+        --pdf)    pdf_path="${2:-}"; shift 2 ;;
+        --html-only) mode="html"; shift ;;
+        --chat-only) mode="chat"; shift ;;
+        *) echo "未知参数: $1" >&2; exit 1 ;;
+      esac
+    done
+
+    if [[ "$cmd" == "html" ]]; then mode="html"; fi
+    if [[ "$cmd" == "chat" ]]; then mode="chat"; fi
+
+    cmd_args=("--title" "$title" "--mode" "$mode" "--lang" "$lang")
+    [[ -n "$author" ]]   && cmd_args+=("--author" "$author")
+    [[ -n "$pdf_path" ]] && cmd_args+=("--pdf" "$pdf_path")
+
+    exec python3 lib/render.py "${cmd_args[@]}"
     ;;
 
-  html)
+  pdf)
+    # 单独测 PDF 抽取能力（不渲染）
     if [[ $# -lt 1 ]]; then
-      echo "用法: $0 html <书名> [--author '作者名']" >&2
+      echo "用法: $0 pdf <pdf_path>" >&2
       exit 1
     fi
-    title="$1"
-    shift || true
-    author=""
-    if [[ "${1:-}" == "--author" ]]; then
-      author="${2:-}"
-      shift 2 || true
-    fi
-    exec python3 lib/render.py \
-      --title "$title" \
-      ${author:+--author "$author"} \
-      --mode html
-    ;;
-
-  chat)
-    if [[ $# -lt 1 ]]; then
-      echo "用法: $0 chat <书名> [--author '作者名']" >&2
-      exit 1
-    fi
-    title="$1"
-    shift || true
-    author=""
-    if [[ "${1:-}" == "--author" ]]; then
-      author="${2:-}"
-      shift 2 || true
-    fi
-    exec python3 lib/render.py \
-      --title "$title" \
-      ${author:+--author "$author"} \
-      --mode chat
+    exec python3 lib/pdf_extract.py "$1"
     ;;
 
   help|--help|-h|"")
     cat <<EOF
-allen-agent — 书籍研究工具
+book-report — 书籍研究工具
 
 用法:
-  $0 book <书名> [--author '作者名']    生成 HTML 报告 + 弹药库（默认）
-  $0 html <书名> [--author '作者名']    只生成 HTML 报告
-  $0 chat <书名> [--author '作者名']    只生成弹药库
-  $0 help                              显示本帮助
+  $0 book <书名> [--author '作者'] [--lang zh|en] [--pdf <path>] [--html-only|--chat-only]
+  $0 html <书名> [选项]                     只生成 HTML 报告
+  $0 chat <书名> [选项]                     只生成弹药库
+  $0 pdf <pdf_path>                         单独测 PDF 抽取
+  $0 help                                   显示本帮助
+
+选项:
+  --author '作者'         书的作者（可选）
+  --lang zh|en            语言（默认 zh=中文经典, en=英文经典）
+  --pdf <path>            提供 PDF 文件，4 字段从 PDF 抽，其余 5 字段从 web 抓
+  --html-only             只出 HTML 报告
+  --chat-only             只出弹药库
 
 示例:
   $0 book 平凡的世界
-  $0 book 红楼梦 --author 曹雪芹
-  $0 chat 活着
+  $0 book 活着 --author 余华
+  $0 book 红楼梦 --author 曹雪芹 --html-only
+  $0 book "The Old Man and the Sea" --author "Hemingway" --lang en
+  $0 book 三体 --pdf /path/to/三体.pdf
 
 输出位置:
   reports/<书名>-<日期>.html          HTML 报告
